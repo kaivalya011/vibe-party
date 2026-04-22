@@ -1,0 +1,25 @@
+{
+  "name": "vibe-party",
+  "version": "1.0.0",
+  "description": "A P2P Watch Party App",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.22.1",
+    "socket.io": "^4.8.3"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kaivalya011/vibe-party.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/kaivalya011/vibe-party/issues"
+  },
+  "homepage": "https://github.com/kaivalya011/vibe-party#readme"
+}

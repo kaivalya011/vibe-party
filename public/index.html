@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>P2P Vibe Party</title>
+    <style>
+        :root {
+            --bg-color: #1e1e1e;
+            --text-color: #ffffff;
+            --panel-bg: rgba(255, 255, 255, 0.05);
+        }
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            transition: background-color 0.5s ease;
+            margin: 0; 
+            padding: 20px;
+        }
+        .container { max-width: 900px; margin: 0 auto; }
+        .panel { 
+            margin-top: 20px; 
+            padding: 20px; 
+            background: var(--panel-bg); 
+            border-radius: 12px; 
+            box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+        }
+        video { width: 100%; border-radius: 8px; background: #000; margin-top: 10px; }
+        #chatBox { 
+            height: 200px; 
+            overflow-y: auto; 
+            margin-bottom: 15px; 
+            background: rgba(0,0,0,0.2); 
+            border-radius: 8px; 
+            padding: 10px; 
+        }
+        .chat-message { margin: 5px 0; }
+        .chat-message span { font-weight: bold; color: #4CAF50; }
+        .chat-message.peer span { color: #2196F3; }
+        
+        input[type="text"] { padding: 10px; border-radius: 4px; border: none; width: calc(100% - 110px); }
+        button { 
+            padding: 10px 20px; 
+            cursor: pointer; 
+            border: none; 
+            border-radius: 4px; 
+            background-color: #4CAF50; 
+            color: white; 
+            font-weight: bold;
+            transition: background 0.3s;
+        }
+        button:hover { background-color: #45a049; }
+        .vibe-btn { margin-right: 5px; background-color: #555; }
+        .vibe-btn:hover { background-color: #777; }
+        #status { font-weight: bold; color: #ffeb3b; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>🎬 P2P Vibe Party</h1>
+    
+    <div class="panel">
+        <input type="text" id="roomId" placeholder="Enter a Room Code (e.g., movienight)">
+        <button onclick="joinRoom()">Join Room</button>
+        <p id="status">Status: Not Connected</p>
+    </div>
+
+    <div class="panel">
+        <h3>1. Select Movie File (Offline/Sync)</h3>
+        <p><small>Both users must select the same video file from their computer. It will NOT be uploaded; it plays locally and syncs via WebRTC.</small></p>
+        <input type="file" id="videoInput" accept="video/*">
+        <video id="syncVideo" controls></video>
+    </div>
+
+    <div class="panel">
+        <h3>2. Set the Vibe</h3>
+        <button class="vibe-btn" onclick="changeVibe('party')">🎉 Party</button>
+        <button class="vibe-btn" onclick="changeVibe('romance')">❤️ Romance</button>
+        <button class="vibe-btn" onclick="changeVibe('action')">💥 Action</button>
+        <button class="vibe-btn" onclick="changeVibe('sci-fi')">🛸 Sci-Fi</button>
+    </div>
+
+    <div class="panel">
+        <h3>3. P2P Chat</h3>
+        <div id="chatBox"></div>
+        <input type="text" id="chatInput" placeholder="Type a message...">
+        <button onclick="sendMessage()">Send</button>
+    </div>
+</div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script>
+    const socket = io();
+    let peerConnection;
+    let dataChannel;
+    
+    // Free Google STUN servers to help browsers find each other's IP addresses
+    const config = {iceServers: [
+      {
+        urls: "stun:stun.relay.metered.ca:80",
+      },
+      {
+        urls: "turn:global.relay.metered.ca:80",
+        username: "7a6f671be69d609ba4a0c109",
+        credential: "QTp1Sp8gPjJJp6Ek",
+      },
+    ]
+    }
+    
+    const video = document.getElementById('syncVideo');
+    const chatBox = document.getElementById('chatBox');
+    let isBroadcastingSync = true; 
+
+    function joinRoom() {
+        const room = document.getElementById('roomId').value;
+        if (!room) return alert("Please enter a room code!");
+        socket.emit('join-room', room);
+        document.getElementById('status').innerText = "Status: Waiting for a friend to join...";
+    }
+
+    // --- SIGNALING ---
+    socket.on('user-joined', async (peerId) => {
+        document.getElementById('status').innerText = "Status: Friend joined, connecting P2P...";
+        setupPeerConnection(peerId, true);
+    });
+
+    socket.on('signal', async (data) => {
+        if (!peerConnection) setupPeerConnection(data.from, false);
+        
+        if (data.signal.type === 'offer') {
+            await peerConnection.setRemoteDescription(new RTCSessionDescription(data.signal));
+            const answer = await peerConnection.createAnswer();
+            await peerConnection.setLocalDescription(answer);
+            socket.emit('signal', { to: data.from, signal: peerConnection.localDescription });
+        } else if (data.signal.type === 'answer') {
+            await peerConnection.setRemoteDescription(new RTCSessionDescription(data.signal));
+        } else if (data.signal.candidate) {
+            await peerConnection.addIceCandidate(new RTCIceCandidate(data.signal));
+        }
+    });
+
+    function setupPeerConnection(peerId, isInitiator) {
+        peerConnection = new RTCPeerConnection(config);
+
+        peerConnection.onicecandidate = ({candidate}) => {
+            if (candidate) socket.emit('signal', { to: peerId, signal: candidate });
+        };
+
+        if (isInitiator) {
+            dataChannel = peerConnection.createDataChannel('p2p-channel');
+            setupDataChannel();
+            
+            peerConnection.createOffer().then(offer => {
+                peerConnection.setLocalDescription(offer);
+                socket.emit('signal', { to: peerId, signal: offer });
+            });
+        } else {
+            peerConnection.ondatachannel = (event) => {
+                dataChannel = event.channel;
+                setupDataChannel();
+            };
+        }
+    }
+
+    // --- DATA CHANNEL LOGIC ---
+    function setupDataChannel() {
+        dataChannel.onopen = () => {
+            document.getElementById('status').innerText = "Status: Connected 100% P2P!";
+            document.getElementById('status').style.color = "#4CAF50";
+        };
+
+        dataChannel.onmessage = (event) => {
+            const message = JSON.parse(event.data);
+            
+            if (message.type === 'chat') {
+                chatBox.innerHTML += `<div class="chat-message peer"><span>Friend:</span> ${message.text}</div>`;
+                chatBox.scrollTop = chatBox.scrollHeight;
+            } 
+            else if (message.type === 'vibe') {
+                applyVibe(message.vibe);
+            }
+            else if (message.type === 'sync') {
+                isBroadcastingSync = false; 
+                if (Math.abs(video.currentTime - message.time) > 1) {
+                    video.currentTime = message.time;
+                }
+                if (message.state === 'play') video.play();
+                if (message.state === 'pause') video.pause();
+                
+                // Allow a brief moment for the local video to catch up before broadcasting again
+                setTimeout(() => isBroadcastingSync = true, 500);
+            }
+        };
+    }
+
+    // --- APP FEATURES ---
+
+    // Chat
+    function sendMessage() {
+        const input = document.getElementById('chatInput');
+        if (!input.value || !dataChannel || dataChannel.readyState !== 'open') return;
+        
+        const msg = { type: 'chat', text: input.value };
+        dataChannel.send(JSON.stringify(msg));
+        chatBox.innerHTML += `<div class="chat-message"><span>You:</span> ${input.value}</div>`;
+        input.value = '';
+        chatBox.scrollTop = chatBox.scrollHeight;
+    }
+
+    // Vibe
+    function changeVibe(vibe) {
+        applyVibe(vibe);
+        if (dataChannel && dataChannel.readyState === 'open') {
+            dataChannel.send(JSON.stringify({ type: 'vibe', vibe: vibe }));
+        }
+    }
+
+    function applyVibe(vibe) {
+        const root = document.documentElement;
+        if (vibe === 'party') root.style.setProperty('--bg-color', '#4a148c'); // Deep Purple
+        if (vibe === 'romance') root.style.setProperty('--bg-color', '#880e4f'); // Deep Red
+        if (vibe === 'action') root.style.setProperty('--bg-color', '#bf360c'); // Deep Orange
+        if (vibe === 'sci-fi') root.style.setProperty('--bg-color', '#01579b'); // Deep Blue
+    }
+
+    // Video Sync
+    document.getElementById('videoInput').addEventListener('change', function(e) {
+        const file = e.target.files[0];
+        if (file) video.src = URL.createObjectURL(file);
+    });
+
+    ['play', 'pause', 'seeked'].forEach(event => {
+        video.addEventListener(event, () => {
+            if (!isBroadcastingSync || !dataChannel || dataChannel.readyState !== 'open') return;
+            const state = video.paused ? 'pause' : 'play';
+            dataChannel.send(JSON.stringify({ type: 'sync', state: state, time: video.currentTime }));
+        });
+    });
+
+</script>
+</body>
+</html>
